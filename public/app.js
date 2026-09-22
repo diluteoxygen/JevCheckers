@@ -40,6 +40,7 @@ let legalMovesForSelected = [];
 let lastMove = null; // { fromSq, toSq }
 let moveHistory = [];
 let isWaitingForJev = false;
+let isAnimating = false;
 
 // Drag & Drop State
 let isDragging = false;
@@ -252,6 +253,7 @@ function renderBoard() {
           piece.toLowerCase() === playerColor &&
           game.turn === playerColor &&
           !isWaitingForJev &&
+          !isAnimating &&
           !game.isGameOver()
         ) {
           // If mandatory jumps exist, only pieces with jumps can be dragged
@@ -294,22 +296,51 @@ function animateHop(fromSq, toSq, onComplete) {
   const dx = fromRect.left - toRect.left;
   const dy = fromRect.top - toRect.top;
 
+  // If already at destination, complete immediately
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
+    onComplete();
+    return;
+  }
+
+  // Set inverted position before appending
   pieceImg.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+  pieceImg.style.transition = 'none';
   toEl.appendChild(pieceImg);
 
-  requestAnimationFrame(() => {
-    pieceImg.classList.add('sliding');
-    pieceImg.style.transform = 'translate3d(0, 0, 0)';
+  // Force synchronous reflow so browser commits initial transform in the new parent!
+  void pieceImg.offsetHeight;
 
-    pieceImg.addEventListener(
-      'transitionend',
-      () => {
-        pieceImg.classList.remove('sliding');
-        pieceImg.style.transform = '';
-        onComplete();
-      },
-      { once: true }
-    );
+  let completed = false;
+  let fallbackTimer = null;
+
+  function cleanup() {
+    if (completed) return;
+    completed = true;
+    if (fallbackTimer) clearTimeout(fallbackTimer);
+    pieceImg.removeEventListener('transitionend', handleTransitionEnd);
+    pieceImg.classList.remove('sliding');
+    pieceImg.style.transition = '';
+    pieceImg.style.transform = '';
+    onComplete();
+  }
+
+  function handleTransitionEnd(e) {
+    if (e.target === pieceImg && (e.propertyName === 'transform' || !e.propertyName)) {
+      cleanup();
+    }
+  }
+
+  pieceImg.addEventListener('transitionend', handleTransitionEnd);
+
+  // Deterministic fallback timer: CSS animation is 180ms. Timeout at 220ms guarantees resolution.
+  fallbackTimer = setTimeout(cleanup, 220);
+
+  // Start transition on next animation frame
+  requestAnimationFrame(() => {
+    if (completed) return;
+    pieceImg.classList.add('sliding');
+    pieceImg.style.transition = '';
+    pieceImg.style.transform = 'translate3d(0, 0, 0)';
   });
 }
 
@@ -342,7 +373,7 @@ function animateMultiHopMove(move, onComplete) {
 // ==========================================================================
 
 boardEl.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || isWaitingForJev || game.isGameOver()) return;
+  if (e.button !== 0 || isWaitingForJev || isAnimating || game.isGameOver()) return;
 
   const square = getSquareFromPoint(e.clientX, e.clientY);
   if (!square) return;
@@ -473,7 +504,9 @@ function executeUserMove(move) {
   legalMovesForSelected = [];
 
   // Animate user's piece
+  isAnimating = true;
   animateMultiHopMove(move, () => {
+    isAnimating = false;
     game.makeMove(move);
     renderBoard();
 
@@ -508,6 +541,7 @@ async function triggerJevMove() {
 
     if (data.isGameOver && !data.move) {
       isWaitingForJev = false;
+      isAnimating = false;
       checkAndHandleGameOver();
       renderBoard();
       return;
@@ -533,8 +567,16 @@ async function triggerJevMove() {
     lastMove = { fromSq: jevMove.fromSq, toSq: jevMove.toSq };
     moveHistory.push(jevMove.notation);
 
+    isAnimating = true;
     animateMultiHopMove(jevMove, () => {
+      isAnimating = false;
       game.makeMove(jevMove);
+      if (data.board) {
+        game.board = data.board.map(row => [...row]);
+      }
+      if (data.turn) {
+        game.turn = data.turn;
+      }
 
       if (data.eval) {
         valEval.textContent = data.eval.score > 0 ? `+${data.eval.score}` : `${data.eval.score}`;
@@ -550,6 +592,7 @@ async function triggerJevMove() {
   } catch (err) {
     console.error('Error getting JEV move:', err);
     isWaitingForJev = false;
+    isAnimating = false;
     valThought.textContent = 'Connection interrupted. Please try again.';
     updateStatusDisplay();
     renderBoard();
@@ -674,6 +717,7 @@ function startNewGame(chosenColor = 'w') {
   lastMove = null;
   moveHistory = [];
   isWaitingForJev = false;
+  isAnimating = false;
 
   valEval.textContent = '0.00';
   valConf.textContent = '--';
