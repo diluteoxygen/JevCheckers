@@ -1,0 +1,11 @@
+{
+  "name": "jev-checkers",
+  "version": "1.0.0",
+  "description": "Pure architectural monochrome checkers against TypeSafe JEV System One",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": ["typesafe", "jev", "checkers", "draughts", "monochrome", "ai"],
+  "author": "",
+  "license": "MIT"
+}
